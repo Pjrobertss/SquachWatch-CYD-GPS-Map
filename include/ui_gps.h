@@ -25,3 +25,5 @@ struct GpsLink {
 
 void uiGpsInit(TFT_eSPI& t);
 void uiGpsTick(TFT_eSPI& t, uint32_t now, const GpsLink& link);
+// The MAP button, top right.
+bool uiGpsMapHit(TFT_eSPI& t, int x, int y);

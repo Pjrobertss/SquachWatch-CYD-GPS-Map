@@ -2242,7 +2242,11 @@ static void wardriveTag(char* buf, size_t n, uint16_t& col) {
 static int gpsLabelW() { return GPS_LABEL_W_PLAIN; }
 static bool gpsLabelShown() { return Gnss::fresh(millis()) || Gnss::faked(); }
 #endif
+// Where the tag was last drawn, for its tap (it opens the MAP).
+static bool s_gpsTagOn = false;
+static int16_t s_gpsTagX = 0, s_gpsTagW = 0;
 static int16_t drawGpsLabel(TFT_eSPI& t, int w) {
+    s_gpsTagOn = false;
     if (!gpsLabelShown()) return -1;
     uint16_t col = 0xF800;          // TFT_RED, not a theme colour
     char txt[12] = "GPS";
@@ -2257,9 +2261,21 @@ static int16_t drawGpsLabel(TFT_eSPI& t, int w) {
     t.setTextColor(col, TFT_BLACK);
     t.setCursor(x + (lw - (t.textWidth(txt) - 1)) / 2, 6);
     t.print(txt);
+    s_gpsTagOn = true; s_gpsTagX = (int16_t)x; s_gpsTagW = (int16_t)lw;
     return (int16_t)(x - 4);
 }
 #endif
+bool uiClearGpsTagHit(int x, int y) {
+#if defined(CYD_GPS)
+    // A 22-pixel word is a small target: the box reaches past it on the left
+    // and below the bar, but not right, where the bar's own icons are.
+    return s_gpsTagOn && !Settings::boringMode() &&
+           x >= s_gpsTagX - 14 && x < s_gpsTagX + s_gpsTagW + 1 && y >= 0 && y < 30;
+#else
+    (void)x; (void)y;
+    return false;
+#endif
+}
 static int16_t s_wpX = 0, s_wpY = 0, s_wpW = 0, s_wpH = 0;
 
 // spanR: the right end of the free span. -1 keeps the old fixed reserve for

@@ -70,6 +70,19 @@ static int wrapText(TFT_eSPI& t, int x, int y, int maxW, int lineH, int bottom, 
     return y;
 }
 
+// The MAP button: top right, level with the headline.
+static void mapBtn(TFT_eSPI& t, int& x, int& y, int& bw, int& bh) {
+    bh = Theme::large() ? 40 : 30;
+    bw = Theme::large() ? 72 : 54;
+    x = t.width() - PAD - bw;
+    y = TOP_MARGIN + Theme::listHeadingH() + 2;
+}
+bool uiGpsMapHit(TFT_eSPI& t, int x, int y) {
+    int bx, by, bw, bh;
+    mapBtn(t, bx, by, bw, bh);
+    return x >= bx - 6 && x < bx + bw + 6 && y >= by - 6 && y < by + bh + 6;
+}
+
 static void putRow(TFT_eSPI& t, int w, int& y, int rowH, const char* k, const char* v, uint16_t vc) {
     t.setTextColor(KEY, Theme::BG);
     t.setCursor(PAD, y);
@@ -172,5 +185,17 @@ void uiGpsTick(TFT_eSPI& t, uint32_t now, const GpsLink& link) {
     for (int i = 0; i < n && y + rowH <= bottom; i++) putRow(t, w, y, rowH, rows[i].k, rows[i].v, rows[i].c);
     Theme::bodyFontOff(t);
 
+    {
+        int bx, by, bw, bh;
+        mapBtn(t, bx, by, bw, bh);
+        t.fillRoundRect(bx, by, bw, bh, 6, Theme::BG);
+        t.drawRoundRect(bx, by, bw, bh, 6, Theme::CYAN);
+        t.setTextFont(1);
+        t.setTextSize(Theme::large() ? 2 : 1);
+        t.setTextColor(Theme::CYAN, Theme::BG);
+        t.setCursor(bx + (bw - t.textWidth("MAP")) / 2 + 1, by + (bh - t.fontHeight()) / 2 + 1);
+        t.print("MAP");
+        t.setTextSize(1);
+    }
     Theme::drawPinnedBack(t, "[ BACK ]");
 }

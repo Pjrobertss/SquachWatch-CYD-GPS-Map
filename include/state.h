@@ -263,7 +263,8 @@ enum class AppState : uint8_t {
                            // radio, from Settings > HUMAN SENSING. See ui_sensing_cyd.h and sense_cyd.h.
     MY_ALERTS        = 42, // MY ALERTS, from Settings: the owner's own WiFi names. See ui_myalerts.h.
     CRYPTID_GUIDE    = 43, // CRYPTID FIELD GUIDE, from Settings: Mothman's page. See ui_cryptid_guide.h.
-    GPS              = 44  // the GPS screen, from the WARDRIVE page's GPS row (CYD_GPS builds). See ui_gps.h.
+    GPS              = 44, // the GPS screen, from the WARDRIVE page's GPS row (CYD_GPS builds). See ui_gps.h.
+    MAP              = 45  // the MAP, from the main screen's GPS tag and the GPS screen (CYD_GPS builds). See ui_map.h.
 };
 
 enum class ButtonId : uint8_t {

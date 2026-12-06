@@ -34,6 +34,8 @@
 #include "ui_log.h"
 #include "ui_alert.h"
 #include "ui_gps.h"
+#include "ui_map.h"
+#include "geo_map.h"
 #include "ui_settings.h"
 #include "sim_detections.h"
 #include "sim_remote_id.h"
@@ -290,7 +292,7 @@ static void simLoraPick(uint8_t net) {
 static void usage() {
     fprintf(stderr,
         "usage: squachsim <screen> [out.png] [options]\n"
-        "  screens: clear log alert settings detfilter power diary hunt rawscan watchalert colorcheck boot phone meshmenu meshwarn bingo dex touchcal icons lora gps\n"
+        "  screens: clear log alert settings detfilter power diary hunt rawscan watchalert colorcheck boot phone meshmenu meshwarn bingo dex touchcal icons lora gps map\n"
         "  lora              the T-Deck's LORA page on a made-up band (sim/lora_sim.cpp), at\n"
         "                    Bluff Creek; render it --size 320x240. --tab 1 opens MESHCORE.\n"
         "                    SQUACHSIM_LORAQUIET=s: no packets for s seconds before the capture\n"
@@ -873,6 +875,67 @@ int main(int argc, char** argv) {
         else if (screen == "light")    uiLightTick(frame, t, engine);
         // The GPS screen. With --gps: a fix on the Freenove's wire. Without: a
         // module that sends nothing, as on the day the wiring is wrong.
+        // The MAP: a made-up drive round the --gps sample's fix (Sydney):
+        // a curving trail, catches along it, and one AirTag that keeps
+        // turning up. SQUACHSIM_MAPZOOM=n taps + (n<0) or - (n>0) that often;
+        // SQUACHSIM_MAPPICK=1 taps the pin nearest the centre.
+        else if (screen == "map") {
+            static bool seeded = false;
+            if (gps) gpsFeed(t);
+            if (!seeded && Gnss::fix().valid) {
+                seeded = true;
+                GeoMap::reset();
+                const int32_t la = Gnss::fix().lat7, lo = Gnss::fix().lon7;
+                auto at = [&](float north, float east, int32_t& a, int32_t& b) {
+                    a = la + (int32_t)(north / 111320.0f * 1e7f);
+                    b = lo + (int32_t)(east / (111320.0f * 0.8305f) * 1e7f);
+                };
+                // 1.5 km from the south-west, bending north into the fix.
+                for (int i = 0; i <= 60; i++) {
+                    const float f = i / 60.0f;
+                    int32_t a, b; at(-900 * (1 - f) + 120 * sinf(f * 6), -1100 * (1 - f) * (1 - f), a, b);
+                    GeoMap::noteFix(a, b);
+                }
+                const uint8_t tag[6] = { 0x7A, 1, 2, 3, 4, 5 };
+                struct { float n, e; uint8_t type; int8_t rssi; const char* v; const char* nm; uint32_t ago; } C[] = {
+                    { -820, -930, 1, -71, "Flock Safety", "", 600000 },
+                    { -610, -560, 9, -80, "Hikvision", "", 420000 },
+                    { -380, -240, 13, -66, "Ring", "Front Door", 300000 },
+                    { -200, -90, 8, -74, "Motorola", "", 180000 },
+                    { -60, 25, 1, -58, "Flock Safety", "", 8000 },
+                    { 120, 160, 14, -63, nullptr, "", 50000 },
+                };
+                const uint8_t base[6] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0 };
+                for (unsigned k = 0; k < sizeof C / sizeof C[0]; k++) {
+                    uint8_t m[6]; memcpy(m, base, 6); m[5] = (uint8_t)k;
+                    int32_t a, b; at(C[k].n, C[k].e, a, b);
+                    GeoMap::noteSighting(m, C[k].type, C[k].rssi, C[k].v, C[k].nm, a, b, t > C[k].ago ? t - C[k].ago : 1);
+                }
+                // The AirTag along for the ride: a pin every few hundred metres.
+                for (int k = 0; k < 4; k++) {
+                    int32_t a, b; at(-850 + k * 280.0f, -1000 + k * 300.0f, a, b);
+                    GeoMap::noteSighting(tag, 6, -55, "Apple", "", a, b, t > 1000 ? t - 1000 : 1);
+                }
+                if (const char* z = getenv("SQUACHSIM_MAPZOOM")) {
+                    int n = atoi(z);
+                    int bx = frame.width() - (Theme::large() ? 44 : 34) - 6 + 5;
+                    int by = Theme::TITLE_ICON_BAND_H + 2 + 6 + 5 + (n > 0 ? (Theme::large() ? 50 : 40) : 0);
+                    for (int i = 0; i < (n < 0 ? -n : n); i++) uiMapTap(frame, bx, by);
+                }
+                if (getenv("SQUACHSIM_MAPPICK")) {
+                    int32_t a, b; at(-60, 25, a, b);
+                    // the Flock pin just south-east of the fix, at the default 500 m scale
+                    const int half = ((frame.width() < frame.height() - 60 ? frame.width() : frame.height() - 60)) / 2;
+                    (void)half;
+                    float e, nn; GeoMap::offsetM(la, lo, a, b, e, nn);
+                    const int top = Theme::TITLE_ICON_BAND_H + 2, bot = frame.height() - Theme::pinnedBackH(frame.width()) - 2;
+                    const int hh = ((frame.width() < bot - top ? frame.width() : bot - top)) / 2 - 6;
+                    const float ppm = hh / 500.0f;
+                    uiMapTap(frame, frame.width() / 2 + (int)(e * ppm), (top + bot) / 2 - (int)(nn * ppm));
+                }
+            }
+            uiMapTick(frame, t);
+        }
         else if (screen == "gps") {
             if (gps) gpsFeed(t);
             GpsLink l;

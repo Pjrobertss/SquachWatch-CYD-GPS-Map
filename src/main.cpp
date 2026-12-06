@@ -175,6 +175,8 @@ static bool s_senseNoBleBoot = false;   // this boot skipped Bluetooth for it
 static void cydGpsStart();
 static void cydGpsTick(uint32_t now);
 #include "ui_gps.h"
+#include "ui_map.h"
+#include "geo_map.h"
 static GpsLink cydGpsLink(uint32_t now);
 #endif
 #include "privacy.h"
@@ -4250,9 +4252,11 @@ static bool beginWifiUpdate();
 // is dismissed, not to CLEAR. Set in enterAlert(), spent here.
 static bool s_backToDesk = false;
 #if defined(CYD_GPS)
-// An alert that popped over the GPS screen goes back to it, as DESK's does.
-static bool s_backToGps = false;
+// An alert that popped over the GPS screen or the MAP goes back to it, as
+// DESK's does. CLEAR: neither.
+static AppState s_backToGeo = AppState::CLEAR;
 static void enterGps();
+static void enterMap();
 #endif
 static void enterDesk();
 #if SQUACH_LORA && defined(TDECK_PLUS)
@@ -4297,7 +4301,11 @@ static void enterClear() {
 #if defined(CYD_GPS)
     // Spent on the first trip home whatever it was, and only taken straight off
     // the ALERT card: an alert left by another door (LOG, HUNT) has moved on.
-    if (s_backToGps) { s_backToGps = false; if (state == AppState::ALERT) { enterGps(); return; } }
+    if (s_backToGeo != AppState::CLEAR) {
+        const AppState to = s_backToGeo;
+        s_backToGeo = AppState::CLEAR;
+        if (state == AppState::ALERT) { if (to == AppState::MAP) enterMap(); else enterGps(); return; }
+    }
 #endif
 #if SQUACH_LORA && defined(TDECK_PLUS)
     if (s_backToLora != AppState::CLEAR) {
@@ -4434,7 +4442,8 @@ static void enterAlert(const Detection& d) {
     s_snoozeStep = 0;
     s_backToDesk = (state == AppState::DESK) || (state == AppState::CLEAR && s_fob);
 #if defined(CYD_GPS)
-    if (state != AppState::ALERT) s_backToGps = (state == AppState::GPS);
+    if (state != AppState::ALERT)
+        s_backToGeo = (state == AppState::GPS || state == AppState::MAP) ? state : AppState::CLEAR;
 #endif
 #if SQUACH_LORA && defined(TDECK_PLUS)
     s_backToLora = onLoraPage() ? state : AppState::CLEAR;
@@ -5528,6 +5537,16 @@ static void enterGps() {
     state = AppState::GPS;
     transitionStart = millis();
     uiGpsInit(*canvas);
+}
+// Where the MAP's BACK goes: the GPS screen when it was opened from there,
+// home otherwise.
+static bool s_mapFromGps = false;
+static void enterMap() {
+    if (state == AppState::GPS) s_mapFromGps = true;
+    else if (state != AppState::ALERT) s_mapFromGps = false;
+    state = AppState::MAP;
+    transitionStart = millis();
+    uiMapInit(*canvas);
 }
 // A new catch pops the ALERT card over the GPS screen, through the main
 // screen's gate (ALERT FILTER, IGNORE, AUTO SNOOZE...), and comes back here:
@@ -8719,6 +8738,23 @@ static void cydGpsLogTick(uint32_t now) {
 }
 #endif
 
+// The MAP's trail and pins, once a second from the fresh fix and every log
+// row heard in the last second and a half. A bench fix feeds it too, so the
+// map can be tried on a desk; a restart forgets the lot either way.
+static void geoMapFeed(uint32_t now) {
+    static uint32_t at = 0;
+    if (now - at < 1000) return;
+    at = now;
+    if (!Gnss::fresh(now)) return;
+    const Gnss::Fix& f = Gnss::fix();
+    GeoMap::noteFix(f.lat7, f.lon7);
+    for (uint8_t i = 0; i < engine.logCount(); i++) {
+        const Detection* d = engine.logAt(i);
+        if (!d || d->restored || now - d->lastSeen > 1500) continue;
+        GeoMap::noteSighting(d->mac, (uint8_t)d->type, d->rssi, d->vendor, d->name, f.lat7, f.lon7, now);
+    }
+}
+
 static void cydGpsTick(uint32_t now) {
     const uint8_t cmd = g_consoleGps;
     if (cmd) g_consoleGps = 0;
@@ -8821,6 +8857,7 @@ static void cydGpsTick(uint32_t now) {
             Serial.println("[clock] set from GPS");
         }
     }
+    geoMapFeed(now);
 }
 #endif
 
@@ -10309,6 +10346,8 @@ void loop() {
         // title bar's middle where the pill lives. The pill is only ever drawn
         // while a target is set, so this gives up nothing the rest of the time.
         !(state == AppState::CLEAR && uiClearWatchPillHit(tp.x, tp.y)) &&
+        // ...nor on the GPS tag, which opens the MAP.
+        !(state == AppState::CLEAR && uiClearGpsTagHit(tp.x, tp.y)) &&
         // ...nor on TERMINAL MODE's windows, whose TIME heading sits inside
         // that box: off the glyph itself (and a few px round it), a touch on
         // a window is the window's.
@@ -10965,6 +11004,14 @@ void loop() {
                 lastTouch = now;
                 sqActive  = false;
                 enterLoraHome();
+#endif
+#if defined(CYD_GPS)
+            } else if (touchJustDown && (now - lastTouch) > TOUCH_DEBOUNCE_MS &&
+                       uiClearGpsTagHit(tp.x, tp.y)) {
+                // The red GPS tag: the MAP, one tap from home.
+                lastTouch = now;
+                sqActive  = false;
+                enterMap();
 #endif
             } else if (touchJustDown && (now - lastTouch) > TOUCH_DEBOUNCE_MS &&
                        uiClearWatchPillHit(tp.x, tp.y)) {
@@ -13339,6 +13386,29 @@ void loop() {
                     lastTouch = now;
                     enterSettings();
                     uiSettingsOpenPage(SettingsPage::WARDRIVE);
+                } else if (now - gpsDownMs <= TAP_MAX_MS && uiGpsMapHit(*canvas, gpsX, gpsY)) {
+                    lastTouch = now;
+                    enterMap();
+                }
+            }
+            break;
+        }
+        case AppState::MAP: {
+            if (gpsPageAlertTick(now)) break;
+            drawTwoBand([&](TFT_eSPI& t, bool) { uiMapTick(t, now); });
+            static bool mapDown = false;
+            static int  mapX = 0, mapY = 0;
+            static uint32_t mapDownMs = 0;
+            if (touchJustDown) { mapDown = true; mapX = tp.x; mapY = tp.y; mapDownMs = now; }
+            if (touchJustUp && mapDown) {
+                mapDown = false;
+                if (now - mapDownMs <= TAP_MAX_MS) {
+                    lastTouch = now;
+                    switch (uiMapTap(*canvas, mapX, mapY)) {
+                        case MapTap::BACK: if (s_mapFromGps) enterGps(); else enterClear(); break;
+                        case MapTap::GPS:  enterGps(); break;
+                        default: break;
+                    }
                 }
             }
             break;

@@ -97,6 +97,8 @@ bool uiClearSquadHit(int x, int y);
 // named and where REMOVE FROM WATCH LIST lives. Only ever true while a watch
 // or a hunt is actually set -- the pill is not drawn otherwise.
 bool uiClearWatchPillHit(int x, int y);
+// The red GPS tag in the top bar (CYD_GPS builds, while there is a fix): it opens the MAP.
+bool uiClearGpsTagHit(int x, int y);
 // The counter tiles under Squachy: one per kind of thing in range right now,
 // none when it is quiet. True if a tap landed on one, with the column's type
 // (AIRTAG for the trackers, CAMERA for cameras and doorbells, HACKER for
