@@ -99,6 +99,7 @@ struct Card {
     char who[48];
     char mac[24];
     char seen[48];
+    char at[32];        // where it was caught: "39.12345 -84.56789"; empty without a fresh GPS fix
     const char* conf;
     uint8_t confLevel;  // 0 low, 1 medium, 2 high
     uint8_t queue;      // catches waiting behind this one

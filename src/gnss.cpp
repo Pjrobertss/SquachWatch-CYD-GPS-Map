@@ -115,6 +115,12 @@ void onGga(char** f, uint8_t n, uint32_t nowMs) {
 
 void onRmc(char** f, uint8_t n) {
     if (n < 10 || f[2][0] != 'A') return;
+    // Speed in knots and course in degrees true. A module standing still
+    // leaves the course empty (u-blox) or repeats the last one: empty is -1.
+    const float kmh = (float)atof(f[7]) * 1.852f;
+    s_fix.kmh10  = (uint16_t)(kmh <= 0 ? 0 : kmh >= 6553.4f ? 65534 : (int)(kmh * 10 + 0.5f));
+    if (f[8][0]) { int c = (int)(atof(f[8]) + 0.5f) % 360; s_fix.course = (int16_t)(c < 0 ? c + 360 : c); }
+    else s_fix.course = -1;
     const long tod = timeOfDay(f[1]);
     const char* d = f[9];
     if (tod < 0 || strlen(d) != 6) return;
@@ -257,6 +263,7 @@ void fake(int32_t lat7, int32_t lon7, uint32_t epoch, uint32_t nowMs) {
     s_fix.valid = true;
     s_fix.lat7 = lat7; s_fix.lon7 = lon7;
     s_fix.altM = 0; s_fix.accM = 50; s_fix.used = 0;
+    s_fix.kmh10 = 0; s_fix.course = -1;
     s_fix.epoch = epoch;
     s_fix.atMs = nowMs;
 }
@@ -269,6 +276,7 @@ void phone(int32_t lat7, int32_t lon7, uint8_t accM, uint32_t epoch, uint32_t no
     s_fix.valid = true;
     s_fix.lat7 = lat7; s_fix.lon7 = lon7;
     s_fix.altM = 0; s_fix.accM = accM ? accM : 1; s_fix.used = 0;
+    s_fix.kmh10 = 0; s_fix.course = -1;
     s_fix.epoch = epoch;
     s_fix.atMs = nowMs;
 }

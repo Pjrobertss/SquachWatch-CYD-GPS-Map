@@ -19,6 +19,7 @@
 #include "squachy.h"
 #include "settings.h"
 #include "alert_skin.h"
+#include "geo_text.h"
 #include <Arduino.h>
 
 static const char* targetLabel(DetectionType t) {
@@ -86,6 +87,10 @@ static uint32_t s_queueAt = 0;     // when the last catch joined the queue, for 
 static bool     s_preview = false; // ALERT CARD's PREVIEW
 static bool     s_skinned = false; // the last frame was drawn by a skin: taps go by its rects
 static bool     s_byHand = false;  // opened from a LOG row: HUNT takes SNOOZE's slot on a tracker
+// Where the board was when it caught this: set by main.cpp only for a live
+// catch with a fresh GPS fix, so a card opened later from a LOG row has none.
+static bool     s_placeHas = false, s_placeFake = false;
+static int32_t  s_placeLat7 = 0, s_placeLon7 = 0;
 static int      browseH(int h);    // the style browser's strip, further down
 static void     drawBrowseStrip(TFT_eSPI& t, int w, int h);
 static void     ownerRowText(char* out, size_t n);   // the OWNER fact row, further down
@@ -106,7 +111,9 @@ void uiAlertSetSnoozePicking(bool on) { s_picking = on; }
 bool uiAlertSnoozePicking()           { return s_picking; }
 void uiAlertSetSnoozePick(const char*, uint16_t) {}
 #if defined(CYD_GPS)
-void uiAlertSetPlace(bool, int32_t, int32_t, bool) {}
+void uiAlertSetPlace(bool has, int32_t lat7, int32_t lon7, bool fake) {
+    s_placeHas = has; s_placeLat7 = lat7; s_placeLon7 = lon7; s_placeFake = fake;
+}
 #endif
 bool uiAlertTouched()   { return s_touched; }
 void uiAlertNoteTouch() { s_touched = true; }
@@ -132,6 +139,7 @@ void uiAlertInit(TFT_eSPI& t, const Detection& d) {
     s_preview = false;
     s_skinned = false;
     s_byHand = false;
+    s_placeHas = s_placeFake = false;
     AlertSkin::forget();
     t.fillRect(0, 0, t.width(), t.height(), Theme::BG);
 }
@@ -554,6 +562,16 @@ static void drawLadder(TFT_eSPI& t, const Lay& L) {
 }
 
 // ---- the facts ---------------------------------------------------------------
+// The AT row: "39.12345 -84.56789", "~39.12 -84.57" in privacy mode, hidden
+// behind the lock like the MAC, BENCH after a faked fix. Empty: no row.
+static void placeText(char* out, size_t n) {
+    out[0] = 0;
+    if (!s_placeHas) return;
+    if (s_redacted) { snprintf(out, n, "-- LOCKED --"); return; }
+    GeoText::coords(out, n, s_placeLat7, s_placeLon7, Privacy::on());
+    if (s_placeFake) { const size_t l = strlen(out); snprintf(out + l, n - l, " BENCH"); }
+}
+
 static void drawFacts(TFT_eSPI& t, const Lay& L, int y, int maxY) {
     const int ts = L.ts, rh = 10 * ts;
     const int kx = X(L, 6), vx = kx + 5 * 6 * ts + 4;
@@ -579,23 +597,28 @@ static void drawFacts(TFT_eSPI& t, const Lay& L, int y, int maxY) {
     const uint16_t confCol = s_last.conf == Confidence::HIGH_CONF ? Theme::GREEN : s_last.conf == Confidence::MED_CONF ? Theme::AMBER : Theme::RED;
     char ownerRow[20]; ownerRowText(ownerRow, sizeof ownerRow);
     const bool hasOwner = ownerRow[0] != 0;
-    struct Row { const char* k; const char* v; uint16_t c; } rows[5] = {
-        { "WHO",  who,  Theme::WHITE }, { "MAC", mac, Theme::WHITE },
-        { "SEEN", seen, Theme::WHITE },
-        { hasOwner ? "OWNER" : "CONF", hasOwner ? ownerRow : confidenceLabel(s_last.conf), hasOwner ? (s_last.owner == OWNER_AWAY ? Theme::AMBER : Theme::WHITE) : confCol },
-        { "CONF", confidenceLabel(s_last.conf), confCol },
+    char at[32]; placeText(at, sizeof at);
+    const bool hasAt = at[0] != 0;
+    // In the order they show; rank is who keeps a line when they do not all
+    // fit: WHO, then a tracker's OWNER, then where it was caught (AT), then
+    // MAC, SEEN, CONF (alert_skin.cpp's factRows() ranks them the same).
+    struct Row { const char* k; const char* v; uint16_t c; bool has; uint8_t rank; } rows[6] = {
+        { "WHO",   who,  Theme::WHITE, true, 0 },
+        { "MAC",   mac,  Theme::WHITE, true, 3 },
+        { "SEEN",  seen, Theme::WHITE, true, 4 },
+        { "OWNER", ownerRow, s_last.owner == OWNER_AWAY ? Theme::AMBER : Theme::WHITE, hasOwner, 1 },
+        { "AT",    at,   s_placeFake ? Theme::AMBER : Theme::CYAN, hasAt, 2 },
+        { "CONF",  confidenceLabel(s_last.conf), confCol, true, 5 },
     };
-    // When they do not all fit, CONF goes first, then SEEN, then MAC: a
-    // tracker's OWNER row always shows (alert_skin.cpp's factRows() does the same).
-    const int want = hasOwner ? 5 : 4;
+    int want = 0; for (const Row& r : rows) want += r.has;
     int fit = 0; for (int yy = y; fit < want && yy + rh <= maxY; yy += rh) fit++;
-    static const uint8_t byRank[5] = { 0, 3, 1, 2, 4 };   // WHO, OWNER, MAC, SEEN, CONF
-    bool on[5] = { false, false, false, false, false };
-    for (int r = 0; r < fit; r++) on[hasOwner ? byRank[r] : r] = true;
-    for (int r = 0; r < want; r++) {
-        if (!on[r]) continue;
-        sysText(t, kx, y, rows[r].k, (uint16_t)0x8410, Theme::BG, ts);
-        sysText(t, vx, y, rows[r].v, rows[r].c, Theme::BG, ts);
+    for (const Row& r : rows) {
+        if (!r.has) continue;
+        int ahead = 0;   // present rows that outrank this one
+        for (const Row& o : rows) if (o.has && o.rank < r.rank) ahead++;
+        if (ahead >= fit) continue;
+        sysText(t, kx, y, r.k, (uint16_t)0x8410, Theme::BG, ts);
+        sysText(t, vx, y, r.v, r.c, Theme::BG, ts);
         y += rh;
     }
 }
@@ -674,6 +697,7 @@ static void buildCard(AlertSkin::Card& c, Verdict v) {
     c.type = s_last.type;
     ownerAndMet(v, c.owner, sizeof c.owner, c.ownerAway, c.met, sizeof c.met);
     ownerRowText(c.ownerRow, sizeof c.ownerRow);
+    placeText(c.at, sizeof c.at);
     // the stops: to scale when every leg has a distance, evenly otherwise
     const uint8_t n = s_last.stops;
     c.nStops = n;

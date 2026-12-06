@@ -95,5 +95,24 @@ int main() {
     Gnss::sentence(nmea("GNGGA,000000.00,4042.76800,N,07400.36000,W,1,06,1.0,5.0,M,0.0,M,,"), 200);
     ck("a real fix ends the fake", !Gnss::faked() && Gnss::fix().valid);
 
+    suite("Speed and heading (RMC)");
+    Gnss::reset();
+    ck("nothing before an RMC", Gnss::fix().kmh10 == 0 && Gnss::fix().course == -1);
+    // 22.4 knots = 41.48 km/h, course 84.4 degrees.
+    Gnss::sentence(nmea("GNRMC,123519.00,A,4807.03800,N,01131.00000,E,22.4,84.4,280926,,,A"), 0);
+    ck("knots to km/h x 10", Gnss::fix().kmh10 == 415);
+    ck("course rounded", Gnss::fix().course == 84);
+    // u-blox standing still: no course at all.
+    Gnss::sentence(nmea("GNRMC,123520.00,A,4807.03800,N,01131.00000,E,0.012,,280926,,,A"), 0);
+    ck("standing: about zero", Gnss::fix().kmh10 == 0);
+    ck("standing: no course", Gnss::fix().course == -1);
+    Gnss::sentence(nmea("GNRMC,123521.00,A,4807.03800,N,01131.00000,E,5.0,359.7,280926,,,A"), 0);
+    ck("359.7 wraps to 0", Gnss::fix().course == 0);
+    // A void RMC says nothing about motion.
+    Gnss::sentence(nmea("GNRMC,123522.00,V,,,,,,,280926,,,N"), 0);
+    ck("a void RMC leaves them", Gnss::fix().course == 0 && Gnss::fix().kmh10 == 93);
+    Gnss::fake(407128000, -740060000, 1790553600u, 100);
+    ck("a bench fix has no motion", Gnss::fix().kmh10 == 0 && Gnss::fix().course == -1);
+
     return report();
 }

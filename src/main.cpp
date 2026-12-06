@@ -174,6 +174,8 @@ static bool s_senseNoBleBoot = false;   // this boot skipped Bluetooth for it
 #include "sd_row.h"
 static void cydGpsStart();
 static void cydGpsTick(uint32_t now);
+#include "ui_gps.h"
+static GpsLink cydGpsLink(uint32_t now);
 #endif
 #include "privacy.h"
 #include "lora_sniffer.h"   // the watch's SX1262; inline no-ops elsewhere
@@ -4247,6 +4249,11 @@ static bool beginWifiUpdate();
 // An ALERT opened from the desk's small card goes back to the desk when it
 // is dismissed, not to CLEAR. Set in enterAlert(), spent here.
 static bool s_backToDesk = false;
+#if defined(CYD_GPS)
+// An alert that popped over the GPS screen goes back to it, as DESK's does.
+static bool s_backToGps = false;
+static void enterGps();
+#endif
 static void enterDesk();
 #if SQUACH_LORA && defined(TDECK_PLUS)
 // The same for an ALERT that popped over the LORA page, its settings or the
@@ -4287,6 +4294,11 @@ static void enterClear() {
     if (Security::locked()) { enterLocked(); return; }
     restoreFrameBuffer();   // lent to a download that did not end in a restart
     if (s_backToDesk) { s_backToDesk = false; enterDesk(); return; }
+#if defined(CYD_GPS)
+    // Spent on the first trip home whatever it was, and only taken straight off
+    // the ALERT card: an alert left by another door (LOG, HUNT) has moved on.
+    if (s_backToGps) { s_backToGps = false; if (state == AppState::ALERT) { enterGps(); return; } }
+#endif
 #if SQUACH_LORA && defined(TDECK_PLUS)
     if (s_backToLora != AppState::CLEAR) {
         const AppState to = s_backToLora;
@@ -4421,6 +4433,9 @@ static void enterAlert(const Detection& d) {
     }
     s_snoozeStep = 0;
     s_backToDesk = (state == AppState::DESK) || (state == AppState::CLEAR && s_fob);
+#if defined(CYD_GPS)
+    if (state != AppState::ALERT) s_backToGps = (state == AppState::GPS);
+#endif
 #if SQUACH_LORA && defined(TDECK_PLUS)
     s_backToLora = onLoraPage() ? state : AppState::CLEAR;
 #endif
@@ -5507,6 +5522,29 @@ static void enterLight() {
     transitionStart = millis();
     uiLightInit(*canvas);
 }
+
+#if defined(CYD_GPS)
+static void enterGps() {
+    state = AppState::GPS;
+    transitionStart = millis();
+    uiGpsInit(*canvas);
+}
+// A new catch pops the ALERT card over the GPS screen, through the main
+// screen's gate (ALERT FILTER, IGNORE, AUTO SNOOZE...), and comes back here:
+// this is a page left open on a drive, and a catch is what the drive is for.
+static bool gpsPageAlertTick(uint32_t now) {
+    if (Squachy::onboardingActive()) return false;
+    const Detection* latest = freshCatch(now);
+    if (latest &&
+        latest->conf >= Settings::minConfidence() && !IgnoreList::silenced(latest->mac) &&
+        alertMayInterrupt(*latest)) {
+        uiAlertSetRedacted(false);
+        enterAlert(*latest);
+        return true;
+    }
+    return false;
+}
+#endif
 
 #if defined(TWATCH_S3)
 // The T-Watch S3's AXP2101 gates the screen backlight (ALDO2), the touch
@@ -8520,6 +8558,24 @@ static const char* cydWardriveStateName(Wardrive::SdState st) {
         case Wardrive::SdState::LOGGING:         return "ON";
     }
     return "?";
+}
+
+// What the GPS screen shows of the wire: the pin and speed in use, the bytes
+// that came, the first fix, and the wardrive log's state.
+static GpsLink cydGpsLink(uint32_t now) {
+    GpsLink l;
+#if defined(CYD_GPS_I2C)
+    l.pin = -1;
+#else
+    l.pin = s_cydGpsPin;
+#endif
+    l.baud = s_cydGpsBaud;
+    l.bytes = s_cydGpsBytes;
+    l.firstFixMs = s_cydGpsFirstFixMs;
+    l.wardrive = Wardrive::enabled() ? cydWardriveStateName(Wardrive::sdState(now)) : "OFF";
+    l.wifiRows = Wardrive::writtenWifi();
+    l.bleRows = Wardrive::writtenBle();
+    return l;
 }
 
 #if defined(CARDPUTER_ADV)
@@ -12103,7 +12159,12 @@ void loop() {
 #if defined(CYD_GPS) || defined(TWATCH_S3)
                         // The WARDRIVE page.
                         case SettingsRow::WARDRIVE_PAGE: uiSettingsOpenPage(SettingsPage::WARDRIVE); break;
+#if defined(CYD_GPS)
+                        case SettingsRow::WD_GPS: enterGps(); break;
+                        case SettingsRow::WD_COUNT: case SettingsRow::WD_KEPT: break;   // readings
+#else
                         case SettingsRow::WD_GPS: case SettingsRow::WD_COUNT: case SettingsRow::WD_KEPT: break;   // readings
+#endif
 #if SQW_WIGLE_UPLOAD
                         case SettingsRow::WD_UPLOAD:
                             if (WigleUp::busy()) { WigleUp::cancel(); Theme::showToast("UPLOAD", "Stopping", Theme::AMBER); }
@@ -13261,6 +13322,28 @@ void loop() {
             }
             break;
         }
+#if defined(CYD_GPS)
+        case AppState::GPS: {
+            if (gpsPageAlertTick(now)) break;
+            {
+                const GpsLink link = cydGpsLink(now);
+                drawTwoBand([&](TFT_eSPI& t, bool) { uiGpsTick(t, now, link); });
+            }
+            static bool gpsDown = false;
+            static int  gpsX = 0, gpsY = 0;
+            static uint32_t gpsDownMs = 0;
+            if (touchJustDown) { gpsDown = true; gpsX = tp.x; gpsY = tp.y; gpsDownMs = now; }
+            if (touchJustUp && gpsDown) {
+                gpsDown = false;
+                if (now - gpsDownMs <= TAP_MAX_MS && Theme::pinnedBackHit(gpsX, gpsY, tft.width(), tft.height())) {
+                    lastTouch = now;
+                    enterSettings();
+                    uiSettingsOpenPage(SettingsPage::WARDRIVE);
+                }
+            }
+            break;
+        }
+#endif
         case AppState::DESK: {
             Settings::deskActive(true);
             // The same late news as on the main screen (see CLEAR). An alert

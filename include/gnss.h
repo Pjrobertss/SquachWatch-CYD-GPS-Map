@@ -24,6 +24,11 @@ struct Fix {
     uint8_t  used  = 0;        // satellites in the solution
     uint32_t epoch = 0;        // UTC seconds of the fix; 0 until an RMC gave the date
     uint32_t atMs  = 0;        // millis() the fix arrived, for staleness
+    // Over the ground, from the newest valid RMC (the GPS screen's SPEED and
+    // HEADING; the map's arrow). Zero and -1 until one comes, and after a
+    // fake or a phone's position, which carry neither.
+    uint16_t kmh10  = 0;       // speed, km/h x 10
+    int16_t  course = -1;      // degrees true, 0..359; -1: none given (standing still, most modules)
 };
 
 struct Sky {

@@ -1655,7 +1655,10 @@ static void rowContent(SettingsRow r, const DetectionEngine& eng, char* valBuf, 
                 else             value = Gnss::status(millis(), valBuf, valBufN);
             }
 #else
-            value = Gnss::status(millis(), valBuf, valBufN);
+            // Tapped, it opens the GPS screen: the ">" says so, as on the other rows that open a page.
+            Gnss::status(millis(), valBuf, valBufN);
+            { const size_t l = strlen(valBuf); if (l + 2 < valBufN) { valBuf[l] = ' '; valBuf[l + 1] = '>'; valBuf[l + 2] = 0; } }
+            value = valBuf;
 #endif
             break;
         case SettingsRow::WD_COUNT:

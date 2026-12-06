@@ -114,6 +114,8 @@ UI_SRCS  := $(SRC)/theme.cpp \
             $(SRC)/pet.cpp \
             $(SRC)/ui_log.cpp \
             $(SRC)/ui_alert.cpp \
+            $(SRC)/geo_text.cpp \
+            $(SRC)/ui_gps.cpp \
             $(SRC)/alert_skin.cpp \
             $(SRC)/alert_skin_roles.cpp \
             $(SRC)/tag_ring.cpp \

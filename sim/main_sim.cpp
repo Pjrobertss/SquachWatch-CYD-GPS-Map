@@ -33,6 +33,7 @@
 #include "../src/alley/alley_mode.h"
 #include "ui_log.h"
 #include "ui_alert.h"
+#include "ui_gps.h"
 #include "ui_settings.h"
 #include "sim_detections.h"
 #include "sim_remote_id.h"
@@ -289,7 +290,7 @@ static void simLoraPick(uint8_t net) {
 static void usage() {
     fprintf(stderr,
         "usage: squachsim <screen> [out.png] [options]\n"
-        "  screens: clear log alert settings detfilter power diary hunt rawscan watchalert colorcheck boot phone meshmenu meshwarn bingo dex touchcal icons lora\n"
+        "  screens: clear log alert settings detfilter power diary hunt rawscan watchalert colorcheck boot phone meshmenu meshwarn bingo dex touchcal icons lora gps\n"
         "  lora              the T-Deck's LORA page on a made-up band (sim/lora_sim.cpp), at\n"
         "                    Bluff Creek; render it --size 320x240. --tab 1 opens MESHCORE.\n"
         "                    SQUACHSIM_LORAQUIET=s: no packets for s seconds before the capture\n"
@@ -870,6 +871,18 @@ int main(int argc, char** argv) {
         else if (screen == "security") uiSecurityTick(frame, t, engine);
         else if (screen == "ignorelist") uiIgnoreListTick(frame, t);
         else if (screen == "light")    uiLightTick(frame, t, engine);
+        // The GPS screen. With --gps: a fix on the Freenove's wire. Without: a
+        // module that sends nothing, as on the day the wiring is wrong.
+        else if (screen == "gps") {
+            if (gps) gpsFeed(t);
+            GpsLink l;
+            l.pin = 44; l.baud = 115200;
+            l.bytes = gps ? 48213 : 0;
+            l.firstFixMs = gps ? 38000 : 0;
+            l.wardrive = gps ? "ON" : "WAITING FOR FIX";
+            l.wifiRows = gps ? 312 : 0; l.bleRows = gps ? 41 : 0;
+            uiGpsTick(frame, t, l);
+        }
         else if (screen == "diary")    uiDiaryTick(frame, t, engine);
         else if (screen == "desk")     uiDeskTick(frame, t, engine);
         else if (screen == "zonecard") { uiClearTick(frame, t, engine, true, false); uiZoneCardDraw(frame, t); }

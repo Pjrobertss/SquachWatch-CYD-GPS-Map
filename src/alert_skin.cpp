@@ -369,14 +369,22 @@ static const char* infoLabel(int n, int i) {
 // `rows` fit, CONF goes first, then SEEN, then MAC: a tracker's OWNER row
 // always shows (NOT SET UP has no chip, so the row is the only place it says
 // it). Returns how many rows it filled in.
-static int factRows(const Card& c, int rows, const char* keys[5], const char* vals[5]) {
-    static const uint8_t byRank[5] = { 0, 3, 1, 2, 4 };   // WHO, OWNER, MAC, SEEN, CONF
-    static const char* const allK[5] = { "WHO", "MAC", "SEEN", "OWNER", "CONF" };
-    const char* allV[5] = { c.who, c.mac, c.seen, c.ownerRow, c.conf };
-    bool on[5] = { false, false, false, false, false };
-    for (int r = 0, n = 0; r < 5 && n < rows; r++) { const uint8_t i = byRank[r]; if (i == 3 && !c.ownerRow[0]) continue; on[i] = true; n++; }
+// The rows a card has: four, plus OWNER for a tracker, plus AT with a GPS fix.
+static int factWant(const Card& c) { return 4 + (c.ownerRow[0] ? 1 : 0) + (c.at[0] ? 1 : 0); }
+static int factRows(const Card& c, int rows, const char* keys[6], const char* vals[6]) {
+    static const uint8_t byRank[6] = { 0, 3, 5, 1, 2, 4 };   // WHO, OWNER, AT, MAC, SEEN, CONF
+    static const char* const allK[6] = { "WHO", "MAC", "SEEN", "OWNER", "CONF", "AT" };
+    const char* allV[6] = { c.who, c.mac, c.seen, c.ownerRow, c.conf, c.at };
+    bool on[6] = { false, false, false, false, false, false };
+    for (int r = 0, n = 0; r < 6 && n < rows; r++) {
+        const uint8_t i = byRank[r];
+        if ((i == 3 && !c.ownerRow[0]) || (i == 5 && !c.at[0])) continue;
+        on[i] = true; n++;
+    }
+    // shown in reading order, AT after OWNER and before CONF
+    static const uint8_t show[6] = { 0, 1, 2, 3, 5, 4 };
     int n = 0;
-    for (int i = 0; i < 5; i++) if (on[i]) { keys[n] = allK[i]; vals[n] = allV[i]; n++; }
+    for (int j = 0; j < 6; j++) { const uint8_t i = show[j]; if (on[i]) { keys[n] = allK[i]; vals[n] = allV[i]; n++; } }
     return n;
 }
 
@@ -412,13 +420,13 @@ static void content(SC& s, const Card& c, Box B, const K& k, const Clk& ck, CO o
     }
     const float avail = B.y + B.h - y;
     const bool ownerRow = c.ownerRow[0] != 0;
-    int rows = ownerRow ? 5 : 4; bool dwell = true; float need = 72 + 15 + rows * 10 + 2;
+    int rows = factWant(c); bool dwell = true; float need = 72 + 15 + rows * 10 + 2;
     while (need > avail && rows > 2) { rows--; need -= 10; }
     if (need > avail) { dwell = false; need -= 10; }
     trail(s, c, B.x, R, y + 2, k, ck, dwell); y += dwell ? 74 : 64;
     ticks(s, c, B.x + 6, y, k, R - B.x < 236); y += 14;
     s.hline(B.x + 6, y - 2, R - B.x - 4, k.rule);
-    const char* keys[5]; const char* vals[5];
+    const char* keys[6]; const char* vals[6];
     const int nRows = factRows(c, rows, keys, vals);
     const uint16_t confCol = c.confLevel >= 2 ? k.good : c.confLevel == 1 ? k.warn : P.rose;
     const float vx = B.x + (ownerRow ? 42 : 36), maxW = R - vx - (chipsDone ? 0 : 60);
@@ -711,10 +719,10 @@ static void sTiling(SC& s, const Card& c, const Clk& ck, bool) {
     if (k >= 0.6f) { tile(s, 2, yw, 316, 19, "why", false); ticks(s, c, 8, yw + 6, kk, false); }
     if (k >= 0.9f) {
         const float yf = yw + 24, hf = 205 - yf - 2; tile(s, 2, yf, 316, hf, "facts", false);
-        const int want = c.ownerRow[0] ? 5 : 4, fit = (int)((hf - 4) / 9);
+        const int want = factWant(c), fit = (int)((hf - 4) / 9);
         const int rows = fit > want ? want : fit;
         char buf[48];
-        const char* keys[5]; const char* vals[5];
+        const char* keys[6]; const char* vals[6];
         const int nRows = factRows(c, rows, keys, vals);
         for (int i = 0; i < nRows; i++) { const bool isConf = keys[i][0] == 'C', isOwner = keys[i][0] == 'O'; s.text(8, yf + 4 + i * 9, keys[i], P.dim); s.text(c.ownerRow[0] ? 44 : 38, yf + 4 + i * 9, fitTo(s, vals[i], i < 1 ? 210 : 264, buf, sizeof buf), isConf ? (c.confLevel >= 2 ? P.mint : c.confLevel ? P.gold : P.rose) : isOwner ? (c.ownerAway ? P.gold : P.pale) : P.pale); }
         s.textR(312, yf + 5, fitTo(s, c.met, 60, buf, sizeof buf), P.lav);
@@ -972,6 +980,7 @@ static void sTerm(SC& s, const Card& c, const Clk& ck, bool) {
     snprintf(line, sizeof line, "SEEN  %s", c.seen); put(2, 16, line, fg);
     if (c.ownerRow[0]) { snprintf(line, sizeof line, "OWNER %s", c.ownerRow); put(2, 17, line, c.ownerAway ? P.gold : fg); }
     snprintf(line, sizeof line, "CONF  %s", c.conf); put(2, c.ownerRow[0] ? 18 : 17, line, c.confLevel >= 2 ? P.mint : P.gold);
+    if (c.at[0]) { snprintf(line, sizeof line, "AT    %s", c.at); put(2, c.ownerRow[0] ? 19 : 18, line, fg); }
     put(2, 20, c.verdict == Verdict::FOLLOWING ? "> heard at every stop on the trail" : "> watching", dim);
     const bool caught = c.queue && ck.qa < 100000;
     if (caught) { char nc[40]; snprintf(nc, sizeof nc, "> %u more waiting", (unsigned)c.queue); put(2, 21, nc, hi); }
