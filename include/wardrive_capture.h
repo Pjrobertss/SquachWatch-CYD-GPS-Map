@@ -26,7 +26,10 @@ struct Pending {
 // The Cardputer drains about 17 times a second, and a street's beacons
 // overflowed 8 within a frame: 24 costs about 2 KB more.
 const uint8_t QN = 24;
-#elif defined(CYD_GPS)
+#elif defined(CYD_GPS) && !defined(BOARD_HAS_PSRAM)
+// The original CYD's tight heap. The Freenove S3 boards build CYD_GPS too but
+// have room to spare, and at 12 frames a second a busy channel's beacons
+// overflowed 8 (596 dropped in the first minutes of a session, 2026-12-15).
 const uint8_t QN = 8;
 #else
 const uint8_t QN = 32;

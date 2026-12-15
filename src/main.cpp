@@ -8531,6 +8531,11 @@ static void cydGpsStart() {
     // 115200 baud is about 11 KB a second at most; the default 256-byte
     // buffer overflows in one slow frame and the lost bytes break sentences.
     CYD_GPS_SERIAL.setRxBufferSize(2048);
+#elif defined(CYD_GPS_RX_BUF)
+    // The same for a board that names its own size: the Freenove 3.5"'s
+    // BK-280 at 115200 lost 1.5% of its sentences once it saw 15 satellites
+    // (the once-a-second burst of GSV lines outgrew 256 bytes in a slow frame).
+    CYD_GPS_SERIAL.setRxBufferSize(CYD_GPS_RX_BUF);
 #endif
 #if defined(CYD_GPS_I2C)
     WsGps::begin();   // no UART: the LC76G on the touch bus, read from cydGpsTick()
