@@ -831,6 +831,8 @@ void pollSerial() {
         if (strcasecmp(line, "GPS OFF") == 0) { g_consoleGps = 2; continue; }
         if (strcasecmp(line, "GPS STATUS") == 0) { g_consoleGps = 3; continue; }
         if (strcasecmp(line, "GPS RAW") == 0)    { g_consoleGps = 10; continue; }
+        if (strcasecmp(line, "GPS SLEEP") == 0)  { g_consoleGps = 11; continue; }
+        if (strcasecmp(line, "GPS WAKE") == 0)   { g_consoleGps = 12; continue; }
         if (strncasecmp(line, "GPS FAKE ", 9) == 0) {
             // Decimal degrees, e.g. GPS FAKE 40.7128 -74.0060.
             const double la = atof(line + 9);

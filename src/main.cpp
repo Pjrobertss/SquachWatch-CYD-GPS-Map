@@ -8494,6 +8494,12 @@ static void wardriveBegin() {
 #ifndef CYD_GPS_SERIAL
 #define CYD_GPS_SERIAL Serial2
 #endif
+// The board's TX to the module's RX: only for a build that wires it, so the
+// firmware can put the module to sleep with POWER OFF (cydGpsSleep). -1: not
+// wired, and the module only talks.
+#ifndef CYD_GPS_TX
+#define CYD_GPS_TX -1
+#endif
 static bool     s_cydGpsClockSet = false;   // set from GPS once this boot
 // Raw bytes off the wire, before the parser: tells "nothing on the pin" apart
 // from "something there the parser does not take" (GPS STATUS prints both).
@@ -8522,6 +8528,46 @@ static int8_t         s_cydGpsPin = kGpsPins[0];
 #else
 static int8_t         s_cydGpsPin = CYD_GPS_RX;
 #endif
+#if CYD_GPS_TX >= 0 && !defined(CYD_GPS_I2C)
+// The module's own sleep, for POWER OFF: the board's 5V pin stays live when
+// the chip sleeps, and a BK-280 left running draws 30-45 mA, more than the
+// rest of "off" together (its PPS light was still blinking, 2026-12-15).
+// UBX-RXM-PMREQ: backup mode, no time limit, forced, woken by a falling edge
+// on its RX. In backup it keeps the satellite data, on the module's own
+// backup cell, so the next start is a hot one.
+static void cydGpsSendPmreq() {
+    uint8_t m[] = { 0xB5, 0x62, 0x02, 0x41, 16, 0,
+                    0, 0, 0, 0,            // version 0, reserved
+                    0, 0, 0, 0,            // duration: 0, until woken
+                    0x06, 0, 0, 0,         // flags: backup | force
+                    0x08, 0, 0, 0,         // wakeupSources: uartrx
+                    0, 0 };                // checksum, below
+    uint8_t a = 0, b = 0;
+    for (size_t i = 2; i < sizeof m - 2; i++) { a += m[i]; b += a; }
+    m[sizeof m - 2] = a; m[sizeof m - 1] = b;
+    CYD_GPS_SERIAL.write(m, sizeof m);
+    CYD_GPS_SERIAL.flush();
+}
+static void cydGpsSleep(bool holdForDeepSleep) {
+    cydGpsSendPmreq();
+    if (!holdForDeepSleep) return;
+    // In deep sleep the pin would float, and a falling edge on the module's
+    // RX wakes it: held high instead, until cydGpsStart lets go.
+    CYD_GPS_SERIAL.end();
+    pinMode(CYD_GPS_TX, OUTPUT);
+    digitalWrite(CYD_GPS_TX, HIGH);
+    gpio_hold_en((gpio_num_t)CYD_GPS_TX);
+    gpio_deep_sleep_hold_en();
+}
+// Any falling edge wakes it, and the first bytes are lost to the wake: a
+// few 0x00s (eight low bits each), then it talks as before. Harmless to a
+// module that was not asleep.
+static void cydGpsWake() {
+    static const uint8_t z[8] = {};
+    CYD_GPS_SERIAL.write(z, sizeof z);
+    CYD_GPS_SERIAL.flush();
+}
+#endif
 static void cydGpsStart() {
     Gnss::reset();
     // TX -1: the module's RX is not wired. The core fills in its default
@@ -8540,7 +8586,15 @@ static void cydGpsStart() {
 #if defined(CYD_GPS_I2C)
     WsGps::begin();   // no UART: the LC76G on the touch bus, read from cydGpsTick()
 #else
-    CYD_GPS_SERIAL.begin(s_cydGpsBaud, SERIAL_8N1, s_cydGpsPin, -1);
+#if CYD_GPS_TX >= 0
+    // POWER OFF held the pin high through the sleep (cydGpsSleep); the hold
+    // outlives the wake's restart, and the UART cannot drive a held pin.
+    gpio_hold_dis((gpio_num_t)CYD_GPS_TX);
+#endif
+    CYD_GPS_SERIAL.begin(s_cydGpsBaud, SERIAL_8N1, s_cydGpsPin, CYD_GPS_TX);
+#if CYD_GPS_TX >= 0
+    cydGpsWake();
+#endif
 #endif
     s_cydGpsBaudAt = millis();
     Wardrive::sdBegin();
@@ -8557,7 +8611,7 @@ static void cydGpsBaudTick(uint32_t now) {
     s_cydGpsBaud = kGpsBauds[s_cydGpsTry / pins];
     s_cydGpsBaudAt = now;
     CYD_GPS_SERIAL.end();
-    CYD_GPS_SERIAL.begin(s_cydGpsBaud, SERIAL_8N1, s_cydGpsPin, -1);
+    CYD_GPS_SERIAL.begin(s_cydGpsBaud, SERIAL_8N1, s_cydGpsPin, CYD_GPS_TX);
     Serial.printf("[gps] nothing heard: trying GPIO%d at %lu baud\n", (int)s_cydGpsPin, (unsigned long)s_cydGpsBaud);
 #else
     if (Gnss::good() + Gnss::bad() || now - s_cydGpsBaudAt < 20000) return;
@@ -8820,6 +8874,10 @@ static void cydGpsTick(uint32_t now) {
         Serial.printf("[wardrive] the WiGLE file is on the SD card: %s\n", *fn ? fn : "none yet");
     }
     else if (cmd == 10) { Gnss::echo(now + 4000); Serial.println("[gps] raw lines for 4 s:"); }
+#if CYD_GPS_TX >= 0 && !defined(CYD_GPS_I2C)
+    else if (cmd == 11) { cydGpsSleep(false); Serial.println("[gps] sleep sent: the module should go quiet (GPS WAKE ends it)"); }
+    else if (cmd == 12) { cydGpsWake(); Serial.println("[gps] wake sent"); }
+#endif
     else if (cmd) Serial.println("[gps] not on this board");
 
     // A bench fix is held until a real one replaces it; refreshed here so it
@@ -9162,6 +9220,9 @@ static void cbdPowerOff() {
     // at the top of setup(), WAKERESTART_MAGIC), but nothing is gained by
     // sleeping with them mid-flight.
     if (!engine.restRadios(true)) { esp_wifi_set_promiscuous(false); esp_wifi_stop(); }
+#if defined(CYD_GPS) && CYD_GPS_TX >= 0 && !defined(CYD_GPS_I2C)
+    cydGpsSleep(true);
+#endif
     delay(120);
     // The wake is BOOT going LOW, and BOOT is LOW right now: the hold that
     // asked for this. Sleeping with it still down woke the board at once,
