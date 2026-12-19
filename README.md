@@ -1,5 +1,7 @@
 # SquachWatch-CYD
 
+> **This is a modified fork**, with a GPS module, a draggable map and a bigger battery on the Freenove 3.5". Parts, wiring and build steps: **[docs/GPS_BUILD.md](docs/GPS_BUILD.md)**. The original is [skizzophrenic/SquachWatch-CYD](https://github.com/skizzophrenic/SquachWatch-CYD).
+
 > Surveillance-device detector for the ESP32-2432S028R ("Cheap Yellow Display"), and a growing list of other ESP32 boards.
 
 SquachWatch-CYD sniffs WiFi and Bluetooth for known wireless signatures
