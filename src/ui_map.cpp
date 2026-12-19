@@ -21,6 +21,12 @@ static uint8_t s_zoom = 3;   // 500 m
 static bool    s_pick = false;
 static uint8_t s_pickMac[6], s_pickType;
 static int32_t s_pickLat7, s_pickLon7;
+static uint8_t s_pickNo = 0, s_pickOf = 0;   // "2 of 5" under the finger when it was picked
+
+// Dragged: the centre stays where the finger left it, not on the board.
+static bool    s_free = false;
+static int32_t s_ctrLat7 = 0, s_ctrLon7 = 0;
+static int32_t s_dragLat7 = 0, s_dragLon7 = 0;   // the centre when the finger went down
 
 static const uint16_t RING  = 0x4208;   // the range rings
 static const uint16_t TRAIL = 0x2D7F;   // a dim cyan
@@ -32,8 +38,9 @@ struct View {
     int cx, cy;               // the centre, in pixels
     float pxPerM;
     int32_t lat7, lon7;       // what is at the centre
+    int32_t youLat7, youLon7; // where the board is: the centre too, unless dragged
     bool has;                 // false: no position ever, nothing to centre on
-    bool live;                // the centre is a fresh fix
+    bool live;                // the board's position is a fresh fix
     int btn;                  // the zoom buttons' side
 };
 
@@ -52,6 +59,8 @@ static View viewFor(TFT_eSPI& t, uint32_t now) {
     if (f.valid) { v.lat7 = f.lat7; v.lon7 = f.lon7; }
     else if (GeoMap::trailCount()) { const GeoMap::Point p = GeoMap::trailAt(GeoMap::trailCount() - 1); v.lat7 = p.lat7; v.lon7 = p.lon7; }
     else { v.has = false; v.lat7 = v.lon7 = 0; }
+    v.youLat7 = v.lat7; v.youLon7 = v.lon7;
+    if (v.has && s_free) { v.lat7 = s_ctrLat7; v.lon7 = s_ctrLon7; }
     return v;
 }
 
@@ -85,7 +94,8 @@ static bool inside(const View& v, float x, float y, int margin = 0) {
     return x >= v.x0 + margin && x < v.x1 - margin && y >= v.y0 + margin && y < v.y1 - margin;
 }
 
-// The zoom buttons, top right of the map; GPS under them.
+// The zoom buttons, top right of the map; GPS under them, then ME once dragged.
+static int btnCount(const View& v) { return v.has && s_free ? 4 : 3; }
 static void btnRect(const View& v, int i, int& x, int& y, int& s) {
     s = v.btn;
     x = v.x1 - s - 6;
@@ -128,10 +138,11 @@ static const GeoMap::Pin* pickedPin() {
 
 void uiMapInit(TFT_eSPI& t) {
     s_pick = false;
+    s_free = false;
     t.fillRect(0, 0, t.width(), t.height(), Theme::BG);
 }
 
-static void drawYou(TFT_eSPI& t, const View& v) {
+static void drawYou(TFT_eSPI& t, const View& v, int ux, int uy) {
     const Gnss::Fix& f = Gnss::fix();
     const int r = Theme::large() ? 9 : 7;
     const uint16_t col = v.live ? Theme::WHITE : KEY;
@@ -140,15 +151,15 @@ static void drawYou(TFT_eSPI& t, const View& v) {
     if (f.course >= 0 && f.kmh10 > 30) {
         const float a = f.course * 0.017453293f;
         const float sx = sinf(a), cy = -cosf(a);
-        const float tipX = v.cx + sx * r * 1.6f, tipY = v.cy + cy * r * 1.6f;
-        const float bx = v.cx - sx * r * 0.8f, by = v.cy - cy * r * 0.8f;
+        const float tipX = ux + sx * r * 1.6f, tipY = uy + cy * r * 1.6f;
+        const float bx = ux - sx * r * 0.8f, by = uy - cy * r * 0.8f;
         const float px = -cy * r, py = sx * r;
         t.fillTriangle((int)tipX, (int)tipY, (int)(bx + px), (int)(by + py), (int)(bx - px), (int)(by - py), col);
         t.drawTriangle((int)tipX, (int)tipY, (int)(bx + px), (int)(by + py), (int)(bx - px), (int)(by - py), Theme::BG);
     } else {
-        t.fillCircle(v.cx, v.cy, r - 2, col);
-        t.drawCircle(v.cx, v.cy, r - 1, Theme::BG);
-        t.drawCircle(v.cx, v.cy, r, col);
+        t.fillCircle(ux, uy, r - 2, col);
+        t.drawCircle(ux, uy, r - 1, Theme::BG);
+        t.drawCircle(ux, uy, r, col);
     }
 }
 
@@ -161,9 +172,10 @@ static void drawInfo(TFT_eSPI& t, const View& v, const GeoMap::Pin& p, uint32_t 
     t.drawRect(v.x0 + 4, by, v.x1 - v.x0 - 8, bh, col);
     char l1[64], l2[72], nm[24], ago[20];
     const char* name = p.name[0] ? Privacy::name(p.name, nm, sizeof nm) : (p.vendor ? p.vendor : "");
-    snprintf(l1, sizeof l1, "%s  %s", detectionTypeName((DetectionType)p.type), name);
+    if (s_pickOf > 1) snprintf(l1, sizeof l1, "%u/%u  %s  %s", (unsigned)s_pickNo, (unsigned)s_pickOf, detectionTypeName((DetectionType)p.type), name);
+    else              snprintf(l1, sizeof l1, "%s  %s", detectionTypeName((DetectionType)p.type), name);
     GeoText::age(ago, sizeof ago, p.lastMs, now);
-    const float d = v.has ? GeoMap::distanceM(v.lat7, v.lon7, p.lat7, p.lon7) : 0;
+    const float d = v.has ? GeoMap::distanceM(v.youLat7, v.youLon7, p.lat7, p.lon7) : 0;
     char dist[16];
     if (d < 1000) snprintf(dist, sizeof dist, "%d M", (int)(d + 0.5f));
     else          snprintf(dist, sizeof dist, "%.1f KM", d / 1000.0f);
@@ -192,12 +204,17 @@ void uiMapTick(TFT_eSPI& t, uint32_t now) {
         t.print(b);
         Theme::bodyFontOff(t);
     } else {
-        // Range rings at half and the whole scale, and north.
+        // Range rings round the board at half and the whole scale, and north.
+        // Dragged, the board can be far off the map: every point is checked
+        // as a float before it is drawn.
         const int R = (int)(ZOOM_M[s_zoom] * v.pxPerM);
+        float ux, uy; toPx(v, v.youLat7, v.youLon7, ux, uy);
         for (int a = 0; a < 360; a += 6) {
             const float s = sinf(a * 0.017453293f), c = cosf(a * 0.017453293f);
-            t.drawPixel(v.cx + (int)(s * R), v.cy - (int)(c * R), RING);
-            t.drawPixel(v.cx + (int)(s * R / 2), v.cy - (int)(c * R / 2), RING);
+            for (int k = 1; k <= 2; k++) {
+                const float rx = ux + s * R / k, ry = uy - c * R / k;
+                if (inside(v, rx, ry)) t.drawPixel((int)rx, (int)ry, RING);
+            }
         }
         t.drawFastHLine(v.cx - 4, v.cy, 9, RING);
         t.drawFastVLine(v.cx, v.cy - 4, 9, RING);
@@ -222,7 +239,7 @@ void uiMapTick(TFT_eSPI& t, uint32_t now) {
             px = x; py = y;
         }
         if (tn) {
-            float a0 = px, b0 = py, a1 = (float)v.cx, b1 = (float)v.cy;
+            float a0 = px, b0 = py, a1 = ux, b1 = uy;
             if (clip(v, a0, b0, a1, b1)) t.drawLine((int)a0, (int)b0, (int)a1, (int)b1, TRAIL);
         }
 
@@ -244,7 +261,7 @@ void uiMapTick(TFT_eSPI& t, uint32_t now) {
                 if (&p == picked) { t.drawCircle((int)x, (int)y, pr + 3, Theme::WHITE); t.drawCircle((int)x, (int)y, pr + 4, Theme::WHITE); }
             }
         }
-        drawYou(t, v);
+        if (inside(v, ux, uy)) drawYou(t, v, (int)ux, (int)uy);
 
         // Top left: how many pins, and whether the centre is live.
         Theme::bodyFontOn(t);
@@ -285,6 +302,7 @@ void uiMapTick(TFT_eSPI& t, uint32_t now) {
     btnRect(v, 0, bx, by, s); button(t, bx, by, s, "+", 2);
     btnRect(v, 1, bx, by, s); button(t, bx, by, s, "-", 2);
     btnRect(v, 2, bx, by, s); button(t, bx, by, s, "GPS", 1);
+    if (btnCount(v) > 3) { btnRect(v, 3, bx, by, s); button(t, bx, by, s, "ME", 1); }
 
     // The frame round the map: the title band and the BACK strip, drawn last
     // so nothing on the map lands on them.
@@ -301,28 +319,70 @@ MapTap uiMapTap(TFT_eSPI& t, int x, int y) {
     if (Theme::pinnedBackHit(x, y, w, h)) return MapTap::BACK;
     const View v = viewFor(t, millis());
     int bx, by, s;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < btnCount(v); i++) {
         btnRect(v, i, bx, by, s);
         if (x >= bx - 4 && x < bx + s + 4 && y >= by - 3 && y < by + s + 3) {
             if (i == 0) { if (s_zoom > 0) s_zoom--; return MapTap::ZOOM_IN; }
             if (i == 1) { if (s_zoom + 1 < ZOOM_N) s_zoom++; return MapTap::ZOOM_OUT; }
+            if (i == 3) { s_free = false; return MapTap::ME; }
             return MapTap::GPS;
         }
     }
     if (!v.has || y < v.y0 || y >= v.y1) return MapTap::NONE;
     // The nearest pin within a fingertip, or nothing (which clears a pick).
     const int reach = Theme::large() ? 24 : 18;
-    int best = -1; float bestD = (float)reach * reach;
+    // Where several are under it, the nearest first and then, tap by tap, the
+    // rest in table order and round again: zoomed out, a street's pins are one blob.
+    const GeoMap::Pin* was = pickedPin();
+    int best = -1, next = -1, first = -1, count = 0; float bestD = (float)reach * reach;
+    bool wasHere = false;
     for (uint8_t i = 0; i < GeoMap::pinCount(); i++) {
         const GeoMap::Pin& p = GeoMap::pinAt(i);
         float px, py; toPx(v, p.lat7, p.lon7, px, py);
+        if (!inside(v, px, py)) continue;
         const float d = (px - x) * (px - x) + (py - y) * (py - y);
+        if (d >= (float)reach * reach) continue;
+        count++;
+        if (first < 0) first = i;
+        if (wasHere && next < 0) next = i;
+        if (&p == was) wasHere = true;
         if (d < bestD) { bestD = d; best = i; }
     }
     if (best < 0) { s_pick = false; return MapTap::NONE; }
+    if (wasHere) {
+        best = next >= 0 ? next : first;
+        s_pickNo = (s_pickOf == count && s_pickNo < count) ? s_pickNo + 1 : 1;
+    } else s_pickNo = 1;
+    s_pickOf = (uint8_t)count;
     const GeoMap::Pin& p = GeoMap::pinAt((uint8_t)best);
     s_pick = true;
     memcpy(s_pickMac, p.mac, 6); s_pickType = p.type;
     s_pickLat7 = p.lat7; s_pickLon7 = p.lon7;
     return MapTap::NONE;
+}
+
+bool uiMapDragBegin(TFT_eSPI& t, int x, int y) {
+    const View v = viewFor(t, millis());
+    if (!v.has || !inside(v, x, y)) return false;
+    for (int i = 0; i < btnCount(v); i++) {
+        int bx, by, s; btnRect(v, i, bx, by, s);
+        if (x >= bx - 4 && x < bx + s + 4 && y >= by - 3 && y < by + s + 3) return false;
+    }
+    s_dragLat7 = v.lat7; s_dragLon7 = v.lon7;
+    return true;
+}
+
+void uiMapDrag(TFT_eSPI& t, int dx, int dy) {
+    const View v = viewFor(t, millis());
+    if (!v.has) return;
+    // The ground under the finger stays under it: east when dragged left,
+    // north when dragged down. offsetM's own scale, turned round.
+    float mE, mN;
+    GeoMap::offsetM(s_dragLat7, s_dragLon7, s_dragLat7 + 100000, s_dragLon7 + 100000, mE, mN);   // a hundredth of a degree
+    if (mE < 1 || mN < 1) return;                  // the poles
+    const double la = s_dragLat7 + (double)dy / v.pxPerM / mN * 100000.0;
+    const double lo = s_dragLon7 - (double)dx / v.pxPerM / mE * 100000.0;
+    if (la > 850000000.0 || la < -850000000.0 || lo > 1800000000.0 || lo < -1800000000.0) return;
+    s_ctrLat7 = (int32_t)la; s_ctrLon7 = (int32_t)lo;
+    s_free = true;
 }

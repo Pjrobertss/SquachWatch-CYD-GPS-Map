@@ -922,6 +922,16 @@ int main(int argc, char** argv) {
                     int by = Theme::TITLE_ICON_BAND_H + 2 + 6 + 5 + (n > 0 ? (Theme::large() ? 50 : 40) : 0);
                     for (int i = 0; i < (n < 0 ? -n : n); i++) uiMapTap(frame, bx, by);
                 }
+                // SQUACHSIM_MAPDRAG=dx,dy: a finger dragged that far from the middle.
+                if (const char* d = getenv("SQUACHSIM_MAPDRAG")) {
+                    int dx = 0, dy = 0; sscanf(d, "%d,%d", &dx, &dy);
+                    if (uiMapDragBegin(frame, frame.width() / 2, frame.height() / 2)) uiMapDrag(frame, dx, dy);
+                }
+                // SQUACHSIM_MAPTAP=x,y,n: n taps there.
+                if (const char* d = getenv("SQUACHSIM_MAPTAP")) {
+                    int x = 0, y = 0, n = 1; sscanf(d, "%d,%d,%d", &x, &y, &n);
+                    while (n-- > 0) uiMapTap(frame, x, y);
+                }
                 if (getenv("SQUACHSIM_MAPPICK")) {
                     int32_t a, b; at(-60, 25, a, b);
                     // the Flock pin just south-east of the fix, at the default 500 m scale

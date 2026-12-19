@@ -13465,10 +13465,20 @@ void loop() {
             static bool mapDown = false;
             static int  mapX = 0, mapY = 0;
             static uint32_t mapDownMs = 0;
-            if (touchJustDown) { mapDown = true; mapX = tp.x; mapY = tp.y; mapDownMs = now; }
+            static bool mapCanDrag = false, mapMoved = false;
+            if (touchJustDown) {
+                mapDown = true; mapX = tp.x; mapY = tp.y; mapDownMs = now;
+                mapMoved = false; mapCanDrag = uiMapDragBegin(*canvas, mapX, mapY);
+            }
+            // Past 12 px it is a drag, not a tap, and stays one.
+            if (tp.valid && mapDown && mapCanDrag) {
+                const int dx = tp.x - mapX, dy = tp.y - mapY;
+                if (!mapMoved && dx * dx + dy * dy > 12 * 12) mapMoved = true;
+                if (mapMoved) { uiMapDrag(*canvas, dx, dy); lastTouch = now; }
+            }
             if (touchJustUp && mapDown) {
                 mapDown = false;
-                if (now - mapDownMs <= TAP_MAX_MS) {
+                if (!mapMoved && now - mapDownMs <= TAP_MAX_MS) {
                     lastTouch = now;
                     switch (uiMapTap(*canvas, mapX, mapY)) {
                         case MapTap::BACK: if (s_mapFromGps) enterGps(); else enterClear(); break;
