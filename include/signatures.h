@@ -18,7 +18,9 @@
 // does build on ESP32, so the prefix really is evidence. It is just
 // evidence shared with every dev board on earth, and saying so is the
 // difference between a detector and a rumour.
-struct OuiEntry   { uint8_t  b[3];     const char* name; DetectionType type; Confidence conf; };
+// `quiet`: logged, never alerts (see lookupOui). Rows that leave it out are
+// not quiet: an aggregate's missing members are zero.
+struct OuiEntry   { uint8_t  b[3];     const char* name; DetectionType type; Confidence conf; bool quiet; };
 struct UuidEntry  { uint16_t uuid;     const char* name; DetectionType type; };
 struct NameEntry  { const char* name;  DetectionType type; };
 struct SsidEntry  { const char* prefix; const char* name; DetectionType type; };
@@ -38,7 +40,12 @@ extern const uint16_t    kMfgIdCount;
 // First-match-wins lookups. Precedence per DESIGN.md §6.2.
 // Yields the matched entry's own confidence through `conf` when given one.
 // Callers that do not care keep the old one-argument form.
-DetectionType lookupOui(const uint8_t* mac, Confidence* conf = nullptr);
+// `quiet` says the row is one to log and never alert on: a parts maker's
+// block that turns up in Flock cameras and in plenty of other gadgets.
+DetectionType lookupOui(const uint8_t* mac, Confidence* conf = nullptr, bool* quiet = nullptr);
+// The two factory-default addresses of the QCA9377 in a Flock camera, matched
+// on all six bytes (flock-you-esp32's fw_default_mac).
+bool isFlockFactoryMac(const uint8_t* mac);
 DetectionType lookupUuid(uint16_t uuid16);
 DetectionType lookupBtName(const char* name);
 // Exactly ten digits and nothing else: a Penguin battery pack's serial.

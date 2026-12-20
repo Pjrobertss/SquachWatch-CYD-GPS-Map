@@ -289,7 +289,8 @@ public:
     // it came from is in the frame, and the frame is gone by then.
     void IRAM_ATTR postWiFi(const uint8_t* mac, int8_t rssi, uint8_t channel,
                             const char* ssid = nullptr, bool encrypted = false,
-                            bool pwnagotchi = false, bool drone = false);
+                            bool pwnagotchi = false, bool drone = false,
+                            bool wildcard = false);
 
     // Called from the promiscuous WiFi Rx callback (IRAM_ATTR context)
     // when a deauthentication management frame is seen. A single
@@ -665,6 +666,7 @@ private:
         bool    encrypted; // beacon Privacy bit; meaningless without an ssid
         bool    pwnagotchi;// ssid holds a pwnagotchi's name, not a network's
         bool    drone;     // a Remote ID beacon; ssid holds its serial, or nothing
+        bool    wildcard;  // a probe request asking for no network by name
     };
 
     // WiFi mailbox (filled in IRAM, drained in loop)

@@ -148,10 +148,46 @@ int main() {
     suite("Flock-You's additions (issue #15)");
     ck("a Liteon block from the field list is FLOCK", lookup(0x74, 0x4C, 0xA1, &conf) == DetectionType::FLOCK);
     ck("...graded LOW", conf == Confidence::LOW_CONF);
-    ck("Atheros's firmware-default block is FLOCK", lookup(0x00, 0x03, 0x7F, &conf) == DetectionType::FLOCK);
+    ck("Atheros's firmware-default block is FLOCK", lookup(0x00, 0x03, 0x7F, &conf) == DetectionType::FLOCK);  // log-only: see below
     ck("...graded LOW", conf == Confidence::LOW_CONF);
     ck("Samsung's 48:27:EA is left out", lookup(0x48, 0x27, 0xEA, &conf) == DetectionType::UNKNOWN);
     ck("a bare Flock network is FLOCK", lookupSsid("Flock") == DetectionType::FLOCK);
+
+    suite("Log-only parts makers and the factory MAC (2026-12-20)");
+    {
+        bool quiet = false;
+        const uint8_t ring[6]    = {0x08, 0x3A, 0x88, 0x05, 0x9A, 0xD2};   // a Ring, by its own SSID
+        const uint8_t qcaAny[6]  = {0x00, 0x03, 0x7F, 0x00, 0x00, 0x00};
+        const uint8_t qcaFac1[6] = {0x00, 0x03, 0x7F, 0x50, 0x00, 0x01};
+        const uint8_t qcaFac2[6] = {0x00, 0x03, 0x7F, 0x4F, 0x00, 0x16};
+        const uint8_t qcaNear[6] = {0x00, 0x03, 0x7F, 0x50, 0x00, 0x02};
+        const uint8_t liteon[6]  = {0x74, 0x4C, 0xA1, 0x68, 0xE3, 0xE3};   // flock-back's capture
+        const uint8_t silabs[6]  = {0x04, 0x0D, 0x84, 0x01, 0x02, 0x03};
+        const uint8_t flockOwn[6]= {0xB4, 0x1E, 0x52, 0x01, 0x02, 0x03};
+        ck("08:3A:88 is still FLOCK", lookupOui(ring, &conf, &quiet) == DetectionType::FLOCK);
+        ck("...but log-only", quiet);
+        ck("a bare Atheros address is FLOCK", lookupOui(qcaAny, &conf, &quiet) == DetectionType::FLOCK);
+        ck("...log-only", quiet && conf == Confidence::LOW_CONF);
+        ck("the factory default 50:00:01 alerts HIGH", lookupOui(qcaFac1, &conf, &quiet) == DetectionType::FLOCK && !quiet && conf == Confidence::HIGH_CONF);
+        ck("the factory default 4F:00:16 alerts HIGH", lookupOui(qcaFac2, &conf, &quiet) == DetectionType::FLOCK && !quiet && conf == Confidence::HIGH_CONF);
+        ck("one off the factory default does not", lookupOui(qcaNear, &conf, &quiet) == DetectionType::FLOCK && quiet && !isFlockFactoryMac(qcaNear));
+        ck("a Liteon block still alerts", lookupOui(liteon, &conf, &quiet) == DetectionType::FLOCK && !quiet);
+        ck("a Silicon Labs addition is log-only", lookupOui(silabs, &conf, &quiet) == DetectionType::FLOCK && quiet);
+        ck("Flock's own block alerts HIGH", lookupOui(flockOwn, &conf, &quiet) == DetectionType::FLOCK && !quiet && conf == Confidence::HIGH_CONF);
+        ck("Espressif 3C:71:BF is left out", lookup(0x3C, 0x71, 0xBF, &conf) == DetectionType::UNKNOWN);
+        ck("Espressif A4:CF:12 is left out", lookup(0xA4, 0xCF, 0x12, &conf) == DetectionType::UNKNOWN);
+        int quietRows = 0, quietNotFlock = 0;
+        for (uint16_t i = 0; i < kOuiCount; i++) if (kOuiTable[i].quiet) {
+            quietRows++;
+            if (kOuiTable[i].type != DetectionType::FLOCK || !strchr(kOuiTable[i].name, '?')) quietNotFlock++;
+        }
+        ck("every log-only row is FLOCK and labelled with a ?", quietRows == 15 && quietNotFlock == 0);
+        // Every OUI in the table appears once (a duplicate would be shadowed).
+        int dup = 0;
+        for (uint16_t i = 0; i < kOuiCount; i++) for (uint16_t j = i + 1; j < kOuiCount; j++)
+            if (!memcmp(kOuiTable[i].b, kOuiTable[j].b, 3)) dup++;
+        ck("no OUI is listed twice", dup == 0);
+    }
 
     suite("Dashcam and hidden-camera hotspots (2026-11-20)");
     ck("VIOFO_A139_1234 is a camera", lookupSsid("VIOFO_A139_1234") == DetectionType::CAMERA);

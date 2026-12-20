@@ -45,6 +45,12 @@ const Device kDevices[] = {
       "A USI or Silicon Labs wireless module. Other Flock detectors have caught Flock cameras on these blocks, and the same modules sit in plenty of other gadgets. A maybe, not a match." },
     { DetectionType::FLOCK, "FACTORY MAC", "Flock-QCA", nullptr,
       "An address still set to the Qualcomm chip's factory default, which a Flock camera's WiFi chip ships with. Most finished products replace it, so it is rare to see -- but not only Flock forgets to." },
+    { DetectionType::FLOCK, "FLOCK PROBE", "Flock-Probe", nullptr,
+      "A radio on a block Flock cameras use, scanning for any WiFi network rather than one by name -- the way Flock cameras look for their installer. Other detectors caught 11 of 12 cameras this way. Strong, though not proof." },
+    { DetectionType::FLOCK, "PARTS MAKER", "Flock-Mfr?", nullptr,
+      "A Liteon, USI or Silicon Labs module. Flock detectors list these, but the same modules sit in doorbells and laptops -- one was a Ring camera. Logged for later; never alerts." },
+    { DetectionType::FLOCK, "QUALCOMM CHIP", "Flock-QCA?", nullptr,
+      "A Qualcomm Atheros radio. Flock's camera uses one, and so do countless routers and gadgets, so it is only logged. The exact factory-default address alerts as FACTORY MAC." },
     { DetectionType::FLOCK, "FLOCK MAYBE", "Flock|Flock-OEM|Flock-DeFlk", nullptr,
       "An address other Flock detectors list, but whose registration does not say Flock -- or names nobody. Kept because it has turned up on Flock gear; graded low because nothing proves it." },
 

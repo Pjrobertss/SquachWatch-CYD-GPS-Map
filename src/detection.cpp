@@ -881,8 +881,13 @@ static void onWifiFrame(const uint8_t* frame, uint16_t sigLen, uint16_t avail, i
     const uint8_t subtype = (fc0 & 0xF0) >> 4;
     // Management frame probe request: type=0, subtype=4
     if (type == 0 && subtype == 4) {
-        // addr2 (transmitter) is at offset 10
-        g_engine->postWiFi(frame + 10, rssi, channel);
+        // addr2 (transmitter) is at offset 10. A probe request's body is its
+        // elements, straight after the header; an SSID element of length
+        // zero asks for any network at all. Flock cameras scan that way,
+        // which is the wildcard-probe signature (DeFlockJoplin, via
+        // flock-you-esp32): see processWiFiQ().
+        const bool wildcard = avail >= 26 && sigLen >= 26 && frame[24] == 0x00 && frame[25] == 0;
+        g_engine->postWiFi(frame + 10, rssi, channel, nullptr, false, false, false, wildcard);
     } else if (type == 2) {
         // Data frame: addr1 (DA) and addr2 (SA) both interesting
         g_engine->postWiFi(frame + 4,  rssi, channel);
@@ -1992,7 +1997,7 @@ void DetectionEngine::clearLog() {
 
 void IRAM_ATTR DetectionEngine::postWiFi(const uint8_t* mac, int8_t rssi, uint8_t channel,
                                          const char* ssid, bool encrypted,
-                                         bool pwnagotchi, bool drone) {
+                                         bool pwnagotchi, bool drone, bool wildcard) {
     if (!mac) return;
     // Group-addressed (broadcast/multicast) destinations can never be a
     // real device: bit 0 of byte 0 is the I/G bit, and every OUI in
@@ -2024,6 +2029,7 @@ void IRAM_ATTR DetectionEngine::postWiFi(const uint8_t* mac, int8_t rssi, uint8_
     e.encrypted = encrypted;
     e.pwnagotchi = pwnagotchi;
     e.drone      = drone;
+    e.wildcard   = wildcard;
     _wifiQHead = next;
 }
 
@@ -2830,6 +2836,8 @@ void DetectionEngine::processWiFiQ() {
         // are the same DetectionType and very different claims.
         Confidence conf = Confidence::HIGH_CONF;
         bool matchedBySsid = false;
+        bool quiet = false;      // a log-only row matched (OuiEntry::quiet)
+        bool flockProbe = false; // a Flock block asking for any network
         // Ahead of everything, including the evil-twin check: a pwnagotchi
         // told us what it is, in its own words, along with how many
         // handshakes it has taken. No inference beats that, and its
@@ -2858,7 +2866,18 @@ void DetectionEngine::processWiFiQ() {
             // to the SSID prefix (e.g. an Axon/Flock unit in pairing
             // mode, broadcasting from a WiFi module OUI we don't
             // otherwise know) if the OUI itself didn't match anything.
-            t = lookupOui(e.mac, &conf);
+            t = lookupOui(e.mac, &conf, &quiet);
+            // The wildcard-probe signature: a Flock-listed block (not a
+            // log-only parts maker) sending a probe for no network by name.
+            // Field-tested by DeFlockJoplin at 11 of 12 cameras. Raised to
+            // HIGH, as flock-you-esp32 does (score 62, its alert line).
+            // 00:A0:D8 (SPECTRA - TEK, "Flock-OEM") is on no other detector's
+            // list, so it is not raised.
+            const bool oem = e.mac[0] == 0x00 && e.mac[1] == 0xA0 && e.mac[2] == 0xD8;
+            if (t == DetectionType::FLOCK && !quiet && !oem && e.wildcard && conf != Confidence::HIGH_CONF) {
+                conf = Confidence::HIGH_CONF;
+                flockProbe = true;
+            }
             if (t == DetectionType::UNKNOWN && e.ssid[0]) {
                 t = lookupSsid(e.ssid);
                 matchedBySsid = (t != DetectionType::UNKNOWN);
@@ -2898,13 +2917,21 @@ void DetectionEngine::processWiFiQ() {
                 _log[slot].lastSeen = millis();
                 _log[slot].channel = e.channel;
                 Trail::noteSighting(_log[slot], e.rssi, millis());
-                if (reactivating) {
+                // Heard first by a data frame, then caught probing: the row
+                // becomes the stronger claim, and is news again.
+                const bool upgraded = flockProbe && _log[slot].conf != Confidence::HIGH_CONF;
+                if (upgraded) {
+                    _log[slot].conf   = Confidence::HIGH_CONF;
+                    _log[slot].vendor = "Flock-Probe";
+                    _log[slot].quiet  = false;
+                }
+                if (reactivating || upgraded) {
+                    if (!_log[slot].active) _typeCounts[(uint8_t)t]++;
                     _log[slot].active = true;
                     _log[slot].restored = 0;
                     _log[slot].firstSeen = millis();
-                    _typeCounts[(uint8_t)t]++;
                     _latest = &_log[slot];
-                    _latestNew = false;            // came back; not new to the log
+                    _latestNew = upgraded;         // came back; not new to the log
                     _latestSeq = _latestSeq + 1;
                     queueBlackBox(_log[slot], true);
                 }
@@ -2920,6 +2947,7 @@ void DetectionEngine::processWiFiQ() {
         d.channel = e.channel;
         d.type    = t;
         d.conf    = (t == DetectionType::EVILTWIN) ? confidenceFor(t) : conf;
+        d.quiet   = quiet;
         // Vendor label: from the SSID-prefix table if that's what
         // matched, otherwise from the OUI table. An evil twin gets
         // neither -- what matters is which network is being
@@ -2941,6 +2969,10 @@ void DetectionEngine::processWiFiQ() {
         } else if (matchedBySsid) {
             const char* name = ssidVendorName(e.ssid);
             if (name) d.vendor = name;
+        } else if (isFlockFactoryMac(e.mac)) {
+            d.vendor = "Flock-QCA";           // the factory default itself, not the block
+        } else if (flockProbe) {
+            d.vendor = "Flock-Probe";
         } else {
             for (uint16_t k = 0; k < kOuiCount; k++) {
                 if (e.mac[0] == kOuiTable[k].b[0] &&

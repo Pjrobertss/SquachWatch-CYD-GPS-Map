@@ -47,11 +47,11 @@ const OuiEntry kOuiTable[] = {
     // Qualcomm radio (the QCA row below).
     {{0xB4, 0x1E, 0x52}, "Flock-MA-L",   DetectionType::FLOCK,      Confidence::HIGH_CONF},
     {{0x24, 0xB2, 0xB9}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
-    {{0xD0, 0x39, 0x57}, "Flock",        DetectionType::FLOCK,      Confidence::LOW_CONF},
-    {{0x00, 0xF4, 0x8D}, "Flock",        DetectionType::FLOCK,      Confidence::LOW_CONF},
+    {{0xD0, 0x39, 0x57}, "Flock-Mfr?",        DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0x00, 0xF4, 0x8D}, "Flock-Mfr?",        DetectionType::FLOCK,      Confidence::LOW_CONF, true},
     {{0x14, 0x5A, 0xFC}, "Flock",        DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x80, 0x30, 0x49}, "Flock",        DetectionType::FLOCK,      Confidence::LOW_CONF},
-    {{0xE0, 0x0A, 0xF6}, "Flock",        DetectionType::FLOCK,      Confidence::LOW_CONF},
+    {{0xE0, 0x0A, 0xF6}, "Flock-Mfr?",        DetectionType::FLOCK,      Confidence::LOW_CONF, true},
     {{0x70, 0xC9, 0x4E}, "Flock",        DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x3C, 0x91, 0x80}, "Flock",        DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0xD8, 0xF3, 0xBC}, "Flock",        DetectionType::FLOCK,      Confidence::LOW_CONF},
@@ -68,26 +68,50 @@ const OuiEntry kOuiTable[] = {
     {{0xC0, 0x35, 0x32}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x94, 0x08, 0x53}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0xE4, 0xAA, 0xEA}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
-    {{0xF4, 0x6A, 0xDD}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
-    {{0xE8, 0xD0, 0xFC}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
+    {{0xF4, 0x6A, 0xDD}, "Flock-Mfr?", DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0xE8, 0xD0, 0xFC}, "Flock-Mfr?", DetectionType::FLOCK,      Confidence::LOW_CONF, true},
     {{0xB8, 0x1E, 0xA4}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x70, 0x08, 0x94}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x58, 0x00, 0xE3}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x5C, 0x93, 0xA2}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x64, 0x6E, 0x69}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
-    {{0x14, 0xB5, 0xCD}, "Flock-Liteo", DetectionType::FLOCK,      Confidence::LOW_CONF},
-    {{0x08, 0x3A, 0x88}, "Flock-UGSI",  DetectionType::FLOCK,      Confidence::LOW_CONF},
+    {{0x14, 0xB5, 0xCD}, "Flock-Mfr?", DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0x08, 0x3A, 0x88}, "Flock-Mfr?",  DetectionType::FLOCK,      Confidence::LOW_CONF, true},
     {{0xE0, 0x4F, 0x43}, "Flock-UGSI",  DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x58, 0x8E, 0x81}, "Flock-SiLab", DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0xEC, 0x1B, 0xBD}, "Flock-SiLab", DetectionType::FLOCK,      Confidence::LOW_CONF},
     {{0x90, 0x35, 0xEA}, "Flock-SiLab", DetectionType::FLOCK,      Confidence::LOW_CONF},
     // Atheros's own default: the camera's QCA9377 ships 00:03:7F:50:00:01
     // in its calibration blobs, and a unit nobody reprogrammed keeps it.
-    {{0x00, 0x03, 0x7F}, "Flock-QCA",     DetectionType::FLOCK,      Confidence::LOW_CONF},
+    // Those two exact addresses alert (isFlockFactoryMac()); the rest of the
+    // block is every other Atheros radio, so it is only logged. 2026-12-20:
+    // 00:03:7F:00:00:00 alerted at -92 near a house with no camera about.
+    {{0x00, 0x03, 0x7F}, "Flock-QCA?",     DetectionType::FLOCK,      Confidence::LOW_CONF, true},
     // Labelled as Sierra Wireless, the LTE modem in a Flock camera. The
     // registry says SPECTRA - TEK, which is neither Sierra nor Flock. The
     // prefix may still turn up on Flock hardware, so it stays -- as the
     // Low-confidence guess it always was.
+    // ---- Logged, never alerts (2026-12-20) ----
+    // Rows marked `true` at the end are parts makers' blocks -- Liteon, USI,
+    // Silicon Labs, Atheros -- that flock-you-esp32 (simeononsecurity, Apache
+    // 2.0) keeps as silent "mfr" evidence, because the same modules sit in
+    // laptops, doorbells and smart plugs. 08:3A:88 joins them although
+    // flock-you-esp32 rates it high: on a 34-mile drive past 13 mapped Flock
+    // cameras, both 08:3A:88 alerts were somewhere else, and one of the two
+    // was a network named Ring-059ad2. A quiet row still goes in the LOG and
+    // the SD card (its vendor ends in "?"), so a drive can be checked against
+    // the map afterwards; it just never takes the screen or the buzzer. Flock
+    // signature lists name the Silicon Labs blocks below as well (flock-back,
+    // NSM-Barii, MIT; flock-you-esp32's high list) for the FS Ext Battery.
+    // Left out on purpose, as before: 3C:71:BF and A4:CF:12 (Espressif) and
+    // 48:27:EA (Samsung).
+    {{0xF8, 0xA2, 0xD6}, "Flock-Mfr?",   DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0x04, 0x0D, 0x84}, "Flock-Mfr?",   DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0x1C, 0x34, 0xF1}, "Flock-Mfr?",   DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0x38, 0x5B, 0x44}, "Flock-Mfr?",   DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0x94, 0x34, 0x69}, "Flock-Mfr?",   DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0xB4, 0xE3, 0xF9}, "Flock-Mfr?",   DetectionType::FLOCK,      Confidence::LOW_CONF, true},
+    {{0xF0, 0x82, 0xC0}, "Flock-Mfr?",   DetectionType::FLOCK,      Confidence::LOW_CONF, true},
     {{0x00, 0xA0, 0xD8}, "Flock-OEM",    DetectionType::FLOCK,      Confidence::LOW_CONF},
 
     // ---- ALPR and fixed surveillance camera vendors ----
@@ -522,13 +546,28 @@ bool isIBeacon(const uint8_t* mfg, uint8_t len) {
 
 // --- lookups ---
 
-DetectionType lookupOui(const uint8_t* mac, Confidence* conf) {
+bool isFlockFactoryMac(const uint8_t* mac) {
+    static const uint8_t kFactory[2][6] = {
+        {0x00, 0x03, 0x7F, 0x50, 0x00, 0x01},
+        {0x00, 0x03, 0x7F, 0x4F, 0x00, 0x16},
+    };
+    return mac && (memcmp(mac, kFactory[0], 6) == 0 || memcmp(mac, kFactory[1], 6) == 0);
+}
+
+DetectionType lookupOui(const uint8_t* mac, Confidence* conf, bool* quiet) {
     if (!mac) return DetectionType::UNKNOWN;
+    if (quiet) *quiet = false;
+    // Ahead of the table: the same block's other addresses are a quiet row.
+    if (isFlockFactoryMac(mac)) {
+        if (conf) *conf = Confidence::HIGH_CONF;
+        return DetectionType::FLOCK;
+    }
     for (uint16_t i = 0; i < kOuiCount; i++) {
         if (mac[0] == kOuiTable[i].b[0] &&
             mac[1] == kOuiTable[i].b[1] &&
             mac[2] == kOuiTable[i].b[2]) {
             if (conf) *conf = kOuiTable[i].conf;
+            if (quiet) *quiet = kOuiTable[i].quiet;
             return kOuiTable[i].type;
         }
     }

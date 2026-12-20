@@ -3714,6 +3714,10 @@ static const Detection* freshCatch(uint32_t now) {
     const int32_t age = (int32_t)(now - d->firstSeen);
     if (age < 0) return nullptr;
     s_alertSeqSeen = seq;
+    // A log-only row (a parts maker's block, OuiEntry::quiet): in the LOG and
+    // on the card, never on the screen, the buzzer or the squad. Every
+    // automatic announcement starts here, so this is the one place to say so.
+    if (d->quiet) return nullptr;
     return age <= (int32_t)ALERT_FRESH_MS ? d : nullptr;
 }
 
